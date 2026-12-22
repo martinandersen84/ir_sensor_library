@@ -4,11 +4,15 @@
  * DEFINES QUE HAY QUE DECLARAR:
  * - IR_NUM_SENSORS: dice cuantos sensores estamos usando
  * - IR_LED_EMITTER_PIN: (opcional) pin para emisor IR
+ * - IR_LED_EMITTER_PIN_ACTIVE: TRUE si el emisor se enciende a nivel alto, FALSE
+ *				si se enciende a nivel bajo (por defecto)
+ * - IR_LED_EMITTER_MODE: (opcional) modo que usa IR_sensors_read() si no se le
+ *				pasa ninguno. Por defecto IR_LED_EMITTERS_ON_AND_OFF
  * 
  * Si declaramos IR_VARIABLE_TIMES podemos modificar el tiempo de encendido de
  * IR, y el tiempo de corte sean variables. Podemos cambiarlos usando las variabes
- * - IR_MAX_VALUES (int16)
- * - IR_CUT_VALUES (int16)
+ * - IR_MAX_VALUE (int16, por defecto 2000)
+ * - IR_CUT_VALUE (int16, por defecto 1000)
  * 
  * Si no declaramos IR_VARIABLE_TIMES el tiempo maximo y el tiempo de corte vienen
  * definifos por:
@@ -20,6 +24,7 @@
  * VARIABLES:
  * - IR_pins[]: asignar a esta variable el pin de cada sensor
  *				(IR_pins[0] = PIN_A3)
+ *				Hay que rellenarlos todos ANTES de llamar a IR_sensors_read()
  * - IR_sensor_value[]: valor leido por cada sensor. Mientras mas alto mas
  *				distancia/menos reflectancia
  * - IR_sensor_state[]: un bit por cada sensor, es 1 si el valor del sensor
@@ -30,6 +35,17 @@
  * - IR_sensors_read(): lee los valores de los sensores
  * - IR_emitters_on(): enciende los emisores IR
  * - IR_emitters_off(): apaga los emisores IR
+ * 
+ * A TENER EN CUENTA:
+ * - Los pines de los sensores tienen que ser digitales (setup_adc_ports). La
+ *				libreria cambia su TRIS, funciona con standard_io y con fast_io.
+ *				Con fast_io el pin del emisor hay que ponerlo como salida
+ * - Usa el Timer1: IR_init() lo configura y cada lectura lo pone a 0. No se puede
+ *				usar a la vez para otra cosa (rf_library, servo_library...)
+ * - IR_sensors_read() no vuelve hasta que pasan IR_MAX_VALUE uS
+ * - La resolucion depende del numero de sensores: a 32MHz el valor va a pasos de
+ *				unos 15uS por sensor con standard_io y 8uS por sensor con fast_io
+ *				(8 sensores: 110uS y 60uS)
  ******************************************************************************/
 #include "ir_sensors.h"
 
@@ -57,7 +73,7 @@
  * es IR_CUT_VALUE. Por debajo de este valor se considera que si hay objeto, sino no
  */
 
-void IR_sensors_read(int readMode = IR_LED_EMITTERS_ON_AND_OFF){
+void IR_sensors_read(int readMode){
 int i;
 long time = 0;
 	
@@ -68,7 +84,11 @@ long time = 0;
 	else{
 		IR_emitters_off();
 	}
-	
+
+#if IR_LED_EMITTER_PIN != IR_LED_NO_EMITTER_PIN
+	delay_us(200);	//espero a que los sensores noten el cambio de luz
+#endif
+
 	//almaceno el valor antiguo y limpio el nuevo
 	IR_prev_sensor_state.Completo = IR_sensor_state.Completo;
 	IR_sensor_state.Completo = 0;
@@ -77,13 +97,14 @@ long time = 0;
 	for(i = 0; i < IR_NUM_SENSORS; i++){
 		IR_sensor_value[i] = IR_MAX_VALUE;
 		output_high(IR_pins[i]);
+		output_drive(IR_pins[i]);	//con fast_io output_high() no cambia el TRIS
 	}
 
 	delay_us(10);	//cargo los condensadores por 10uS
 
 	//pongo los pines como entradas
 	for(i = 0; i < IR_NUM_SENSORS; i++){
-		input(IR_pins[i]);
+		output_float(IR_pins[i]);	//con fast_io input() no cambia el TRIS
 	}
 
 	set_timer1(0);	//pongo a 0 el timer1
@@ -120,9 +141,7 @@ void IR_emitters_on(void){
 		output_high(IR_LED_EMITTER_PIN);
 	#else
 		output_low(IR_LED_EMITTER_PIN);
-	#endif	
-
-	delay_us(200);
+	#endif
 #else
 	return;
 #endif
@@ -138,8 +157,6 @@ void IR_emitters_off(void){
 	#else
 		output_high(IR_LED_EMITTER_PIN);
 	#endif
-	
-	delay_us(200);
 #else
 	return;
 #endif
@@ -149,6 +166,8 @@ void IR_emitters_off(void){
  * Inicializa la libreria
  */
 void IR_init(void){
+	IR_sensor_state.Completo = 0;
+
 //timer1 config para que cada tick sea de 1uS
 #if getenv("CLOCK") == 4000000
 	setup_timer_1(T1_INTERNAL|T1_DIV_BY_1);
